@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import tempfile
@@ -99,7 +100,16 @@ def invoke_model(
                 or envelope.get("subtype") != "success" or envelope.get("is_error") is not False):
             raise ValueError(envelope.get("result") or envelope.get("errors")
                              or stderr.strip() or "Claude Code 调用失败")
-        parsed = json.loads(envelope["result"])
+        response = envelope["result"]
+        if isinstance(response, str):
+            # 只剥离包住整个 JSON 的单层围栏，不从说明文字中截取 JSON。
+            fenced = re.fullmatch(
+                r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```",
+                response.strip(), re.DOTALL | re.IGNORECASE,
+            )
+            if fenced:
+                response = fenced[1]
+        parsed = json.loads(response)
         if not isinstance(parsed, dict):
             raise ValueError("模型结果格式无效")
         return parsed

@@ -130,7 +130,9 @@ class KeyFailoverTests(unittest.TestCase):
             if key == "key-a":
                 raise IssueProcessingError("模型响应超时")
             return {"template_fit": "wrong", "template": "缺陷", "reason": "匹配", "maintainer": None,
-                    "alignments": [], "fields": [], "conflicts": []}
+                    "alignments": [], "fields": [
+                        {"field": "问题描述", "status": "absent", "evidence": [], "ask": "请补充问题描述"}],
+                    "conflicts": []}
 
         template = {"name": "缺陷", "title": "[Bug] ", "body": [
             {"type": "textarea", "attributes": {"label": "问题描述"}, "validations": {"required": True}}]}
@@ -145,6 +147,8 @@ class KeyFailoverTests(unittest.TestCase):
         self.assertEqual(calls, ["key-a", "key-a", "key-a", "key-b"])
         self.assertEqual(pause.call_count, 2)
         self.assertEqual(result["summary"]["recommendation_status"], "recommended")
+        self.assertTrue(result["publish_comment"])
+        self.assertIn("请补充问题描述", result["comment"])
 
     def test_auth_failure_switches_key_without_retrying_it(self):
         calls = []
