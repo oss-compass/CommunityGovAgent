@@ -14,6 +14,8 @@ from issue_gov.checks.tools.compliance.parse import _fields
 from issue_gov.checks.tools.compliance.rules import RECOMMEND_PROMPT
 
 LLM_TIMEOUT = 120
+LLM_EFFORT = "medium"
+_EFFORT_LEVELS = frozenset({"low", "medium", "high"})
 _AUTH_MARKERS = (
     "authentication_error",
     "authentication error",
@@ -71,9 +73,13 @@ def invoke_model(
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_AUTOUPDATER": "1",
         })
+        effort = os.environ.get("LLM_EFFORT", "").strip().lower()
+        if effort not in _EFFORT_LEVELS:
+            effort = LLM_EFFORT
         command = [
             "claude", "--bare", "-p", "--model", model.strip(),
             "--tools", "", "--no-session-persistence", "--max-turns", max_turns,
+            "--effort", effort,
             "--output-format", "json",
             "--system-prompt", system_prompt,
         ]

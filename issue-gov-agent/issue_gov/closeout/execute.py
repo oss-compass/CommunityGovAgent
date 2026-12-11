@@ -82,7 +82,7 @@ def _perform(config, client, row: dict, now: float) -> None:
     with connect(config) as db:
         if not held(db, repository, number, owner, digest):
             return
-    client.request("PATCH", path, {"state": "closed"})
+    client.request("PATCH", path, {"state": "close"})
     _stop(config, repository, number, owner, digest, "closed", now, None)
     LOG.info("已自动关闭：仓库=%s，Issue=#%s", repository, number)
 

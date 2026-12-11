@@ -169,7 +169,7 @@ class ExecuteTests(unittest.TestCase):
         client = self._client()
         self.assertTrue(run_once(self.config, client, self.due))
         self.assertEqual(self._deadline()["state"], "closed")
-        self.assertEqual(client.request.patched, {"state": "closed"})
+        self.assertEqual(client.request.patched, {"state": "close"})
         body = client.request.comments[0]["body"]
         self.assertTrue(body.startswith(close_notice(2)))
         self.assertIn("<!-- issue-gov-close:", body)

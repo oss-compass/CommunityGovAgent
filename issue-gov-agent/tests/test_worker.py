@@ -650,3 +650,37 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn(("DELETE", "/repos/example/repo/issues/12/labels/issue-check-passed", None), seen)
         self.assertIn(("POST", "/repos/example/repo/issues/13/labels", ["issue-check-passed"]), seen)
         self.assertIn(("DELETE", "/repos/example/repo/issues/13/labels/issue-check-failed", None), seen)
+
+    def test_missing_issue_404_skips_cleanly_while_gateway_404_still_retries(self):
+        """平台确认 Issue 不存在的 JSON 404 优雅跳过并取消到期记录；网关瞬时 404 仍报错重试。"""
+        with worker.connect(self.config) as db:
+            db.execute(
+                "INSERT INTO issue_deadlines VALUES (?, ?, ?, ?, ?, 'armed', NULL, 0, 0, NULL, NULL, ?)",
+                ("example/repo", 99, "digest", 1000.0, 2000.0, 1000.0),
+            )
+            db.execute(
+                "INSERT INTO pending_comments VALUES (?, ?, ?, ?, ?, ?)",
+                ("example/repo", 99, "digest", "<!-- marker -->", "body", "{}"),
+            )
+        missing_err = IssueProcessingError("AtomGit 请求失败，HTTP 404", retryable=False, status_code=404)
+        client = atomgit.AtomGit(self.config.token, request_interval=0)
+        with patch.object(client, "request", side_effect=missing_err):
+            result = worker._process_issue(self.config, "example/repo", 99, client=client)
+        self.assertEqual(result, {"status": "skipped_missing", "comment_action": "skipped_missing", "label_action": "skipped"})
+        with worker.connect(self.config) as db:
+            deadline = db.execute(
+                "SELECT state, last_error FROM issue_deadlines WHERE repository=? AND issue_number=?",
+                ("example/repo", 99),
+            ).fetchone()
+            pending = db.execute(
+                "SELECT 1 FROM pending_comments WHERE repository=? AND issue_number=?",
+                ("example/repo", 99),
+            ).fetchone()
+        self.assertEqual(deadline["state"], "cancelled")
+        self.assertEqual(deadline["last_error"], "Issue 不存在")
+        self.assertIsNone(pending)
+
+        gateway_err = IssueProcessingError("AtomGit 请求失败，HTTP 404", retryable=True, status_code=404, failure="gateway")
+        with patch.object(client, "request", side_effect=gateway_err), self.assertRaises(IssueProcessingError) as raised:
+            worker._process_issue(self.config, "example/repo", 99, client=client)
+        self.assertTrue(raised.exception.retryable)

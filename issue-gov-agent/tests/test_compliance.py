@@ -313,6 +313,27 @@ class ComplianceTests(unittest.TestCase):
             self.assertFalse(Path(popen.call_args.kwargs["cwd"]).exists())
         self.assertTrue(raised.exception.retryable)
 
+    def test_invoke_model_passes_bounded_effort_by_default_and_allows_override(self):
+        """默认传入 --effort medium 防止推理模型无上限思考超时，且支持 LLM_EFFORT 覆盖。"""
+        envelope = json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                               "result": json.dumps(SUGGESTION)})
+        with patch.object(compliance_recommend.subprocess, "Popen") as popen, patch.object(
+                compliance_recommend.os, "killpg"):
+            process = popen.return_value.__enter__.return_value
+            process.communicate.return_value = (envelope, "")
+            process.returncode = 0
+            with patch.dict(compliance_recommend.os.environ, {}, clear=False):
+                compliance_recommend.os.environ.pop("LLM_EFFORT", None)
+                compliance_recommend.recommend_template(
+                    "未知", "正文", [TEMPLATE], "key", "model", "https://models.example")
+            default_cmd = popen.call_args.args[0]
+            self.assertEqual(default_cmd[default_cmd.index("--effort") + 1], "medium")
+            with patch.dict(compliance_recommend.os.environ, {"LLM_EFFORT": "low"}, clear=False):
+                compliance_recommend.recommend_template(
+                    "未知", "正文", [TEMPLATE], "key", "model", "https://models.example")
+            override_cmd = popen.call_args.args[0]
+            self.assertEqual(override_cmd[override_cmd.index("--effort") + 1], "low")
+
     def test_template_fixtures_and_required_dropdown_sections(self):
         """验证六个固定模板样例，以及必填下拉章节缺失或为空时的提示。
 

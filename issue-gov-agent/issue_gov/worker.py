@@ -108,12 +108,23 @@ def _sync_deadline(db, config: Config, repository: str, number: int, digest: str
     sync_after_check(db, repository, number, digest, summary, time.time(), config.close_after_working_days)
 
 
-def _clear_deadline(config: Config, repository: str, number: int) -> None:
-    """Issue 已关闭时取消尚未完成的超时关闭。"""
+def _clear_deadline(config: Config, repository: str, number: int, reason: str = "Issue 已关闭") -> None:
+    """Issue 已关闭或不存在时取消尚未完成的超时关闭。"""
     from issue_gov.closeout.schedule import cancel_open
 
     with connect(config) as db:
-        cancel_open(db, repository, number, time.time(), "Issue 已关闭")
+        cancel_open(db, repository, number, time.time(), reason)
+
+
+def _skip_missing_issue(config: Config, repository: str, number: int) -> dict:
+    """确认 Issue 已被删除或不可见时，取消超时关闭并清理未确认评论记录。"""
+    from issue_gov.closeout.schedule import cancel_open
+
+    with connect(config) as db:
+        cancel_open(db, repository, number, time.time(), "Issue 不存在")
+        db.execute("DELETE FROM pending_comments WHERE repository = ? AND issue_number = ?",
+                   (repository, number))
+    return {"status": "skipped_missing", "comment_action": "skipped_missing", "label_action": "skipped"}
 
 
 def _process_issue(config: Config, repository: str, number: int, *, client: AtomGit,
@@ -139,7 +150,12 @@ def _process_issue(config: Config, repository: str, number: int, *, client: Atom
     
     # 获取issue
     path = f"/repos/{repository}/issues/{number}"
-    issue = client.request("GET", path)
+    try:
+        issue = client.request("GET", path)
+    except IssueProcessingError as exc:
+        if exc.status_code == 404 and not exc.retryable:
+            return _skip_missing_issue(config, repository, number)
+        raise
     if not isinstance(issue, dict) or not isinstance(issue.get("title"), str):
         raise IssueProcessingError("Issue 响应格式不正确")
     if "pull_request" in issue:
@@ -229,7 +245,12 @@ def _process_issue(config: Config, repository: str, number: int, *, client: Atom
                 raise IssueProcessingError("评论 ID 格式不正确")
 
     # 写库或发布前复查，避免对已关闭或已变化的 Issue 保存过时结果。
-    latest = client.request("GET", path)
+    try:
+        latest = client.request("GET", path)
+    except IssueProcessingError as exc:
+        if exc.status_code == 404 and not exc.retryable:
+            return _skip_missing_issue(config, repository, number)
+        raise
     if latest.get("state") == "closed":
         action = "skipped_closed"
         extra["label_action"] = "skipped"
@@ -547,11 +568,13 @@ def _log_success(repository: str, number: int, result: dict, event_id: str) -> N
     """沿用原来的完成日志。"""
     statuses = {"pass": "基础格式通过", "partial_match": "格式待补充", "no_match": "未匹配模板",
                 "template_error": "模板配置异常，维护者建议已入库", "skipped_closed": "Issue 已关闭",
+                "skipped_missing": "Issue 不存在",
                 "skipped_unchanged": "标题和正文已检查，跳过重复处理"}
     actions = {"created": "已发布评论", "recovered": "已找到先前发布的评论，恢复完成状态", "unchanged": "未重复发布评论",
                "updated": "已更新检查评论",
                "suppressed": "静默处理，未发表评论",
-               "skipped_closed": "跳过已关闭的 Issue"}
+               "skipped_closed": "跳过已关闭的 Issue",
+               "skipped_missing": "跳过不存在的 Issue"}
     label_actions = {"assigned": "已写入", "rejected": "未写入", "skipped": "未分配"}
     if result.get("maintainer_suggestion_id") is not None:
         statuses["no_match"] = "检查通过，模板覆盖建议已入库"
