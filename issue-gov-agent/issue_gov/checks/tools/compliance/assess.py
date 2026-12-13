@@ -6,6 +6,7 @@ from typing import Any
 
 from markdown_it import MarkdownIt
 
+from issue_gov.checks.tools.compliance.fill import fill_fields
 from issue_gov.checks.tools.compliance.parse import (
     _fields, _resolve_section_name, _section_forms, _section_key, _sections)
 from issue_gov.checks.tools.compliance.recommend import invoke_model
@@ -657,10 +658,11 @@ def review_payload(title: str, body: str, templates: list[dict[str, Any]], progr
             "title": template.get("title") or "",
             "fields": [_described_field(field) for field in _fields(template)],
             "text_fields": text_fields(template, _check_for(program, template["name"])),
+            "fill_fields": fill_fields(template),
         })
     return {
         "mode": "review",
-        "issue": {"title": title, "segments": segments},
+        "issue": {"title": title, "segments": segments, "body": body},
         "current_template": current,
         "program_status": program.get("status"),
         "text_fields": reviewed,

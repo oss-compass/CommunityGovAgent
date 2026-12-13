@@ -161,7 +161,7 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM issue_checks").fetchone()[0], 1)
 
     def test_markdown_and_checkbox_templates_complete_governance(self):
-        """验证 Markdown 按章节检查，无必填章节时推荐，复选框通过时不发表评论。
+        """验证 Markdown 按章节检查，无必填章节且无矛盾时通过，复选框通过时不发表评论。
 
         Args:
             无。
@@ -172,7 +172,7 @@ class WorkerTests(unittest.TestCase):
             ("question.md", "### 问题描述\n请填写", ISSUE, "pass", "通过模板规范检查"),
             ("question.md", "### 问题描述\n请填写", {**ISSUE, "body": "### 问题描述\n请填写"},
              "partial_match", "请补充这项内容"),
-            ("question.md", "请填写问题描述", ISSUE, "no_match", "适合描述当前问题"),
+            ("question.md", "请填写问题描述", ISSUE, "pass", "通过模板规范检查"),
             ("check.yml", yaml.safe_dump({"name": "确认", "title": "[Bug] ", "body": [
                 {"type": "checkboxes", "attributes": {"label": "确认项", "options": [
                     {"label": "已阅读说明", "required": True}]}}]}),
@@ -192,17 +192,13 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(result["status"], status)
                 self.assertEqual(result["comment_action"], "suppressed" if status == "pass" else "created")
                 if status == "pass":
+                    self.assertIsNone(result["recommendation_status"])
                     self.assertTrue(all(c.args[0] == "GET" or "/labels" in c.args[1] for c in api.call_args_list))
                 else:
                     comment = next(c.args[2]["body"] for c in api.call_args_list
                                    if c.args[0] == "POST" and str(c.args[1]).endswith("/comments"))
                     self.assertIn(message, comment)
-                if status == "no_match":
-                    self.assertEqual(result["recommendation_status"], "recommended")
-                    self.assertIn("请改用", comment)
-                    self.assertIn("提交内容检查：未通过", comment)
-                else:
-                    model.assert_not_called()
+                model.assert_not_called()
 
     def test_template_faults_save_advice_silently_and_complete_task(self):
         """模板缺失、解析失败和字段错误均通过完整任务流程静默保存建议。

@@ -278,6 +278,50 @@ class ComplianceTests(unittest.TestCase):
             self.assertNotIn("agent-key", str(raised.exception))
             self.assertNotIn(TOKEN, str(raised.exception))
 
+    def test_single_json_fence_is_accepted(self):
+        """裸 JSON、无语言围栏和 JSON 围栏共用原有推荐校验。"""
+        raw = json.dumps(SUGGESTION, ensure_ascii=False)
+        for response in (raw, f"```json\n{raw}\n```", f"```\n{raw}\n```",
+                         f" \n```JSON \t\r\n{raw}\r\n```\n "):
+            with self.subTest(response=response), patch.object(
+                compliance_recommend.subprocess, "Popen",
+            ) as popen, patch.object(compliance_recommend.os, "killpg"):
+                process = popen.return_value.__enter__.return_value
+                process.returncode = 0
+                process.communicate.return_value = (json.dumps({
+                    "type": "result", "subtype": "success", "is_error": False,
+                    "result": response}), "")
+                result = compliance_recommend.recommend_template(
+                    "未知", "正文", [TEMPLATE], "agent-key", "model", "https://models.example")
+                self.assertEqual(result, SUGGESTION)
+
+    def test_json_fence_does_not_relax_output_validation(self):
+        """拒绝额外说明、多对象、损坏 JSON，以及字段无效的推荐。"""
+        raw = json.dumps(SUGGESTION)
+        fenced = f"```json\n{raw}\n```"
+        cases = [f"说明\n{fenced}", f"{fenced}\n说明", f"{fenced}\n{fenced}",
+                 f"```json\n{raw}\n{raw}\n```", f"```json\n{fenced}\n```",
+                 f"```python\n{raw}\n```", f"```json\n{raw}",
+                 "```json\n{broken}\n```", "```json\n[]\n```",
+                 "```json\nnull\n```"]
+        for invalid in ({}, {**SUGGESTION, "template": "不存在的模板"},
+                        {**SUGGESTION, "reason": " "}):
+            cases.append(f"```json\n{json.dumps(invalid)}\n```")
+        for response in cases:
+            with self.subTest(response=response), patch.object(
+                compliance_recommend.subprocess, "Popen",
+            ) as popen, patch.object(compliance_recommend.os, "killpg"):
+                process = popen.return_value.__enter__.return_value
+                process.returncode = 0
+                process.communicate.return_value = (json.dumps({
+                    "type": "result", "subtype": "success", "is_error": False,
+                    "result": response}), "")
+                with self.assertRaises(IssueProcessingError) as raised:
+                    compliance_recommend.recommend_template(
+                        "未知", "正文", [TEMPLATE], "agent-key", "model", "https://models.example")
+                self.assertTrue(raised.exception.retryable)
+                self.assertEqual(raised.exception.failure, "invalid_output")
+
     def test_auth_failure_is_distinct_from_invalid_output(self):
         """鉴权失败单独分类，异常文本不包含密钥。"""
         with patch.object(compliance_recommend.subprocess, "Popen") as popen, patch.object(

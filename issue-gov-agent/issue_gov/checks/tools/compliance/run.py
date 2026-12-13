@@ -214,6 +214,8 @@ def analyze_issue(
     if decision.get("fallback"):
         raise ProcessingError("模型未返回有效的评估结果，未能完成内容评估。", failure="invalid_output")
     kind = decision["comment_kind"]
+    if kind == "template":
+        decision["comment_parts"]["template_fill"] = raw.get("template_fill")
     passed_notice = decision["label_verdict"] == "passed" and kind in {"pass", "none"}
     publish_comment = (passed_notice and previously_commented) or kind in {
         "template", "insufficient", "issues", "conflict"}

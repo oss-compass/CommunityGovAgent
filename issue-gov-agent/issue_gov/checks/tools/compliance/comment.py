@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 
 from common.errors import ProcessingError
+from issue_gov.checks.tools.compliance.fill import fill_template
 from issue_gov.checks.tools.compliance.parse import _fields
 from issue_gov.checks.tools.compliance.rules import COMMENT_TEMPLATES, load_rules
 
@@ -42,7 +43,7 @@ def render_comment_template(key: str, **fields: Any) -> str:
 
 
 def _format_template(template: dict, *, show_title: bool = True, show_body: bool = True,
-                     show_name: bool = False) -> list[str]:
+                     show_name: bool = False, fill: dict | None = None) -> list[str]:
     """将仓库模板转为含可复制标题和 Markdown 正文的折叠块。
 
     Args:
@@ -50,10 +51,12 @@ def _format_template(template: dict, *, show_title: bool = True, show_body: bool
         show_title: 是否展示可复制标题。
         show_body: 是否展示可复制正文。
         show_name: 是否在折叠栏显示名称，用于区分多个候选模板。
+        fill: 模型整理的标题和正文内容；未提供或返回格式无效时展示原模板。
     Returns:
         折叠块的 Markdown 文本行列表，仅包含开关指定的标题、正文和名称。
         YAML 仅复制填写字段，保留字段提示、预填值和选项，跳过 markdown 展示说明；
-        不填入 Issue 内容，Markdown 文件正文及文本框中的预置 Markdown 原样保留。
+        提供有效 fill 时按模板字段填入模型整理的内容，其余内容放在末尾；
+        否则 Markdown 文件正文及文本框中的预置 Markdown 原样保留。
     Raises:
         ValueError: YAML 模板字段定义无效。
     """
@@ -91,6 +94,11 @@ def _format_template(template: dict, *, show_title: bool = True, show_body: bool
                     content = f"{fence}{attrs['render']}\n{content}\n{fence}"
             parts.extend([content, ""])
         body = "\n".join(parts).strip()
+
+    if fill is not None:
+        filled = fill_template(fill, template, skeleton=body)
+        if filled is not None:
+            title, body = filled["title"], filled["body"]
 
     def code_fence(text: str) -> str:
         """生成不会被内容中的反引号提前闭合的代码围栏。
@@ -205,7 +213,7 @@ def format_decision(decision: dict[str, Any], *, templates: list[dict] | tuple[d
         return render_comment_template("review_passed")
     if kind == "template":
         selected = next((item for item in templates if item["name"] == parts.get("template")), None)
-        block = "\n".join(_format_template(selected)) if selected is not None else ""
+        block = "\n".join(_format_template(selected, fill=parts.get("template_fill"))) if selected is not None else ""
         reason = _escape_comment_text(parts.get("reason") or "") or "当前内容更适合使用其他模板。"
         text = render_comment_template(
             "review_template", reason=reason,
